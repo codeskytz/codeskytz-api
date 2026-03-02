@@ -32,21 +32,48 @@ class PaymentLinkController extends Controller
     {
         $validated = $request->validate([
             'amount' => 'required|numeric|min:100|max:10000000',
+            'currency' => 'sometimes|string|default:TZS',
             'purpose' => 'nullable|string|max:255',
             'description' => 'nullable|string|max:500',
             'buyer_email' => 'nullable|email|max:255',
             'max_uses' => 'nullable|integer|min:1',
-            'expires_at' => 'nullable|date_format:Y-m-d H:i:s|after:now',
+            'expires_at' => 'nullable|string',
         ]);
 
-        $link = PaymentLink::create($validated);
+        try {
+            // Convert datetime format if provided
+            if (isset($validated['expires_at']) && $validated['expires_at']) {
+                try {
+                    // Accept both "YYYY-MM-DD HH:MM" and "YYYY-MM-DDTHH:MM" formats
+                    $expiresAt = str_replace('T', ' ', $validated['expires_at']);
+                    $validated['expires_at'] = \Carbon\Carbon::createFromFormat('Y-m-d H:i', $expiresAt)->toDateTimeString();
+                } catch (\Exception $e) {
+                    return response()->json([
+                        'status' => 'error',
+                        'message' => 'Invalid expires_at format. Please use datetime format.',
+                    ], 422);
+                }
+            }
 
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Payment link created successfully!',
-            'link' => $link,
-            'share_url' => url("/pay/{$link->token}"),
-        ], 201);
+            $link = PaymentLink::create($validated);
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Payment link created successfully!',
+                'link' => $link,
+                'share_url' => url("/pay/{$link->token}"),
+            ], 201);
+        } catch (\Exception $e) {
+            \Log::error('Payment link creation error', [
+                'error' => $e->getMessage(),
+                'data' => $validated,
+            ]);
+            
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Failed to create payment link: ' . $e->getMessage(),
+            ], 500);
+        }
     }
 
     /**
